@@ -415,7 +415,7 @@
 
   .ctrl-group { pointer-events: auto; display: flex; gap: 8px; align-items: center; }
   .steer-cluster { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-  .steer-lr { display: flex; gap: 8px; }
+  .steer-lr { display: flex; gap: 8px; direction: ltr; }
   .pad-btn {
     width: 56px; height: 56px; border-radius: 17px;
     background: linear-gradient(160deg, rgba(14,21,38,0.65), rgba(6,10,20,0.82));
@@ -738,6 +738,7 @@
     <button id="btn-cam-switch" class="dock-btn" data-tip="تبديل الكاميرا (1/3)">🎥</button>
     <button id="btn-rain-toggle" class="dock-btn" data-tip="المطر / صافي">🌧️</button>
     <button id="btn-touch-toggle" class="dock-btn" data-tip="أزرار اللمس">🎮</button>
+    <button id="btn-tilt-toggle" class="dock-btn" data-tip="إمالة الهاتف">📱</button>
     <button id="btn-fullscreen" class="dock-btn" data-tip="ملء الشاشة">⛶</button>
     <button id="btn-pause-home" class="dock-btn danger" data-tip="الخروج للقائمة">🏠</button>
   </div>
@@ -813,8 +814,8 @@
       </div>
 
       <div class="ctrl-group">
-        <button id="btn-fire" class="pad-btn pad-fire">🔥<span>إطلاق</span></button>
-        <button id="btn-nitro" class="pad-btn pad-nitro">⚡<span>نيترو</span></button>
+        <button id="btn-fire" class="pad-btn pad-fire">🔥<span>إطلاق (Space)</span></button>
+        <button id="btn-nitro" class="pad-btn pad-nitro">⚡<span>نيترو (F)</span></button>
       </div>
     </div>
   </div>
@@ -1832,7 +1833,7 @@
   window.addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
     keys[k] = true;
-    if (state.mode === 'playing' && k === ' ') e.preventDefault();
+    if (state.mode === 'playing' && (k === ' ' || k === 'f')) e.preventDefault();
   });
   window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 
@@ -1858,7 +1859,11 @@
 
   window.addEventListener('deviceorientation', e => {
     if (!state.tiltMode || state.mode !== 'playing') return;
-    if (e.gamma !== null) state.tiltX = Math.max(-1, Math.min(1, e.gamma / 24));
+    const isLandscape = window.innerWidth > window.innerHeight;
+    const raw = isLandscape ? (e.beta || 0) : (e.gamma || 0);
+    const deadzone = 2.5;
+    const val = Math.abs(raw) < deadzone ? 0 : raw;
+    state.tiltX = Math.max(-1, Math.min(1, val / 22));
   });
 
   let dragGarage = false, gx = 0;
@@ -2136,7 +2141,7 @@
       const inPulse = Math.abs(state.playerX - laneX(state.pulseLane)) < LANE_WIDTH * 0.5;
       document.getElementById('pulse-badge').classList.toggle('show', inPulse);
 
-      const wantNitro = keys['shift'] || keys[' '] || holdNitro;
+      const wantNitro = keys['shift'] || keys['f'] || keys['enter'] || holdNitro;
       if (state.nitroCooldown > 0) state.nitroCooldown = Math.max(0, state.nitroCooldown - dt);
       if (state.nitro <= 0.5 && !state.nitroLocked) { state.nitroLocked = true; state.nitroCooldown = 2.6; showToast('⚡ انتهى النيترو! يُشحن الآن...'); }
       if (state.nitroLocked && state.nitro >= state.maxNitro * 0.35 && state.nitroCooldown <= 0) state.nitroLocked = false;
@@ -2256,7 +2261,7 @@
       if (state.enemyFireTimer <= 0) { state.enemyFireTimer = cfg.fireRate + Math.random() * 0.25; fireEnemyBullet(); }
       state.fireCooldown = Math.max(0, state.fireCooldown - dt);
       state.rapidTimer = Math.max(0, state.rapidTimer - dt);
-      if (holdFire) tryFire();
+      if (holdFire || keys[' ']) tryFire();
 
       for (const t of trafficPool) {
         if (t.hitCooldown > 0) t.hitCooldown -= dt;
@@ -2428,11 +2433,38 @@
   document.getElementById('tab-tracks').onclick = () => switchStoreTab('tracks');
   document.getElementById('tab-paint').onclick = () => switchStoreTab('paint');
 
-  document.getElementById('btn-ctrl-mode').onclick = e => {
-    state.tiltMode = !state.tiltMode;
-    e.target.textContent = state.tiltMode ? '📱 التحكم: إمالة الهاتف' : '📱 التحكم: أزرار اللمس';
-    document.getElementById('steer-buttons').style.opacity = state.tiltMode ? '0.35' : '1';
-  };
+  function toggleTiltMode(btnEl) {
+    if (!state.tiltMode) {
+      const enable = () => {
+        state.tiltMode = true;
+        state.tiltX = 0;
+        if (btnEl) btnEl.textContent = '📱 التحكم: إمالة الهاتف';
+        document.getElementById('steer-buttons').style.opacity = '0.35';
+        const dockTilt = document.getElementById('btn-tilt-toggle');
+        if (dockTilt) dockTilt.classList.add('active');
+        if (state.mode === 'playing') showToast('📱 تم تفعيل التحكم بإمالة الهاتف');
+      };
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        DeviceOrientationEvent.requestPermission()
+          .then(res => {
+            if (res === 'granted') enable();
+            else showToast('⚠️ يرجى السماح بالوصول لحساس الحركة');
+          })
+          .catch(() => enable());
+      } else {
+        enable();
+      }
+    } else {
+      state.tiltMode = false;
+      state.tiltX = 0;
+      if (btnEl) btnEl.textContent = '📱 التحكم: أزرار اللمس';
+      document.getElementById('steer-buttons').style.opacity = '1';
+      const dockTilt = document.getElementById('btn-tilt-toggle');
+      if (dockTilt) dockTilt.classList.remove('active');
+      if (state.mode === 'playing') showToast('🎮 تم تفعيل أزرار اللمس');
+    }
+  }
+  document.getElementById('btn-ctrl-mode').onclick = e => toggleTiltMode(e.target);
   document.getElementById('btn-sound-start').onclick = e => {
     sfx.enabled = !sfx.enabled;
     e.target.textContent = sfx.enabled ? '🔊 الصوت: يعمل' : '🔇 الصوت: مكتوم';
@@ -2469,6 +2501,10 @@
   touchBtn.onclick = () => {
     forceTouchHud = !forceTouchHud;
     document.body.classList.toggle('is-desktop-device', !forceTouchHud && window.innerWidth >= 900);
+    syncTouchHud();
+  };
+  document.getElementById('btn-tilt-toggle').onclick = () => {
+    toggleTiltMode(document.getElementById('btn-ctrl-mode'));
     syncTouchHud();
   };
   document.getElementById('btn-fullscreen').onclick = () => {
